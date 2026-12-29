@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Finger window</title>
+<style>
+body{margin:0;background:#12213a;color:#fff;font:16px system-ui,sans-serif;text-align:center;padding:16px}
+canvas{max-width:100%;max-height:75vh;border-radius:12px}
+button{font:inherit;font-weight:600;border:0;border-radius:99px;padding:14px 28px;background:#ffd23f;color:#12213a}
+</style>
+</head>
+<body>
+<p id="msg">Frame a window with your thumbs and index fingers.</p>
+<button id="start">Start camera</button>
+<br><canvas id="view" width="0" height="0"></canvas>
+<video id="cam" playsinline muted hidden></video>
+<script type="module">
+import {FilesetResolver,HandLandmarker} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const $=id=>document.getElementById(id);
+const video=$("cam"),view=$("view"),ctx=view.getContext("2d");
+const small=document.createElement("canvas"),sctx=small.getContext("2d",{willReadFrequently:true});
+const stops=[[20,0,120],[0,90,255],[0,220,120],[255,230,0],[255,40,0]];
+const palette=Array.from({length:256},(_,i)=>{const t=i/255*4,k=Math.min(3,t|0),f=t-k;return stops[k].map((v,c)=>v+(stops[k+1][c]-v)*f)});
+let tracker,last=-1;
+
+$("start").onclick=async()=>{
+  $("start").disabled=true;
+  $("msg").textContent="Loading…";
+  try{
+    const files=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    tracker=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"},runningMode:"VIDEO",numHands:4});
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:640}});
+    await video.play();
+    view.width=video.videoWidth;view.height=video.videoHeight;
+    small.width=320;small.height=Math.round(320*view.height/view.width);
+    $("start").hidden=true;
+    $("msg").textContent="Show both hands to open a window.";
+    frame();
+  }catch(e){
+    $("msg").textContent="Couldn’t start: "+e.message+". Allow camera access, then try again.";
+    $("start").disabled=false;
+  }
+};
+
+function mirrored(c,w,h){c.save();c.translate(w,0);c.scale(-1,1);c.drawImage(video,0,0,w,h);c.restore()}
+
+function frame(){
+  requestAnimationFrame(frame);
+  if(video.currentTime===last)return;
+  last=video.currentTime;
+  const W=view.width,H=view.height;
+  const hands=tracker.detectForVideo(video,performance.now()).landmarks.sort((a,b)=>b[0].x-a[0].x);
+  mirrored(ctx,W,H);
+  if(hands.length<2)return;
+  mirrored(sctx,small.width,small.height);
+  const img=sctx.getImageData(0,0,small.width,small.height),d=img.data;
+  for(let i=0;i<d.length;i+=4){
+    const p=palette[(d[i]*.3+d[i+1]*.59+d[i+2]*.11)|0];
+    d[i]=p[0];d[i+1]=p[1];d[i+2]=p[2];
+  }
+  sctx.putImageData(img,0,0);
+  for(let i=0;i+1<hands.length;i+=2){
+    const pts=[hands[i],hands[i+1]].flatMap(h=>[h[4],h[8]]).map(p=>[(1-p.x)*W,p.y*H]);
+    const cx=pts.reduce((s,p)=>s+p[0],0)/4,cy=pts.reduce((s,p)=>s+p[1],0)/4;
+    pts.sort((a,b)=>Math.atan2(a[1]-cy,a[0]-cx)-Math.atan2(b[1]-cy,b[0]-cx));
+    ctx.save();ctx.beginPath();pts.forEach(p=>ctx.lineTo(...p));ctx.closePath();
+    ctx.clip();ctx.drawImage(small,0,0,W,H);
+    ctx.strokeStyle="#fff";ctx.lineWidth=6;ctx.stroke();ctx.restore();
+  }
+}
+</script>
+</body>
+</html>
